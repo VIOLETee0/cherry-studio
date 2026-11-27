@@ -30,6 +30,7 @@ import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
 import { ipcApi } from '@renderer/ipc'
+import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { formatZodError } from '@renderer/utils/error'
@@ -39,6 +40,8 @@ import { objectKeys } from '@renderer/utils/object'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginInstallPreview } from '@shared/ipc/schemas/plugin'
+
+import { McpImportTrustWarningContent } from './McpTrustWarningContent'
 
 const logger = loggerService.withContext('AddMcpServerModal')
 
@@ -117,14 +120,47 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
     await ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
   }
 
-  // A failed connect stays enabled on purpose: the server card only surfaces the runtime error for
-  // active servers, so disabling it again would hide why the import did not work.
-  const activateImportedServer = async (server: McpServer) => {
-    await dataApiService.patch(`/mcp-servers/${server.id}`, { body: { isActive: true } })
+  // A failed connect stays enabled on purpose (#21323): the server card only surfaces the runtime
+  // error for active servers, so disabling it again would hide why the import did not work.
+  const activateTrustedServer = async (server: McpServer, trustedAt: number) => {
+    await dataApiService.patch(`/mcp-servers/${server.id}`, {
+      body: { isActive: true, isTrusted: true, trustedAt }
+    })
     await invalidateCache('/mcp-servers').catch((error) =>
       logger.warn('Failed to refresh MCP server list after import', error as Error)
     )
     await ipcApi.request('mcp.server.refresh_tools', { serverId: server.id })
+  }
+
+  const confirmAndActivateImportedServers = async (servers: McpServer[]) => {
+    if (servers.length === 0) return
+
+    let confirmed = false
+    try {
+      confirmed = await popup.confirm({
+        centered: true,
+        title: t('settings.mcp.importTrustWarning.title'),
+        content: (
+          <McpImportTrustWarningContent message={t('settings.mcp.importTrustWarning.message')} servers={servers} />
+        ),
+        okText: t('settings.mcp.importTrustWarning.confirm'),
+        cancelText: t('common.cancel'),
+        okButtonProps: { danger: true }
+      })
+    } catch (error) {
+      logger.warn('MCP import trust confirmation failed', error as Error)
+      return
+    }
+
+    if (!confirmed) return
+
+    const trustedAt = Date.now()
+    for (const createdServer of servers) {
+      activateTrustedServer(createdServer, trustedAt).catch((connError: unknown) => {
+        logger.error(`Failed to start imported server ${createdServer.name}:`, connError as Error)
+        toast.error(createdServer.name + t('settings.mcp.addServer.importFrom.connectionFailed'))
+      })
+    }
   }
 
   const form = useForm<JsonFieldType>({
@@ -203,6 +239,42 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
         }
 
         const finalizePackageInstall = async (preview: PluginInstallPreview) => {
+          if (preview.mcpServers?.length) {
+            const previewServers: McpServer[] = preview.mcpServers.map((server) => ({
+              id: server.installedServerId ?? server.key,
+              name: server.name,
+              type: server.type,
+              command: server.command,
+              args: server.args,
+              baseUrl: server.baseUrl,
+              isActive: false
+            }))
+            let confirmed = false
+            try {
+              confirmed = await popup.confirm({
+                centered: true,
+                title: t('settings.mcp.importTrustWarning.title'),
+                content: (
+                  <McpImportTrustWarningContent
+                    message={t('settings.mcp.importTrustWarning.message')}
+                    servers={previewServers}
+                  />
+                ),
+                okText: t('settings.mcp.importTrustWarning.confirm'),
+                cancelText: t('common.cancel'),
+                okButtonProps: { danger: true }
+              })
+            } catch (confirmDialogError) {
+              logger.warn('MCP package trust confirmation failed', confirmDialogError as Error)
+              confirmed = false
+            }
+            if (!confirmed) {
+              await ipcApi.request('plugin.install.cancel', { previewId: preview.previewId }).catch(() => {})
+              setPendingUpgradePreview(null)
+              return
+            }
+          }
+
           let installed
           try {
             installed = await ipcApi.request('plugin.install.confirm', { previewId: preview.previewId })
@@ -284,9 +356,8 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
             baseUrl: serverToAdd.baseUrl ?? serverToAdd.url ?? '',
             isActive: false, // 初始狀態為非啟用
             installSource: 'manual' as const,
-            isTrusted: true,
-            installedAt: installTimestamp,
-            trustedAt: installTimestamp
+            isTrusted: false,
+            installedAt: installTimestamp
           })
         )
 
@@ -294,13 +365,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
         form.reset({ serverConfig: '' })
         onClose()
 
-        // 在背景非同步檢查伺服器可用性並更新狀態
-        for (const createdServer of createdServers) {
-          activateImportedServer(createdServer).catch((connError: any) => {
-            logger.error(`Failed to start imported server ${createdServer.name}:`, connError)
-            toast.error(createdServer.name + t('settings.mcp.addServer.importFrom.connectionFailed'))
-          })
-        }
+        void confirmAndActivateImportedServers(createdServers)
       }
     } finally {
       setLoading(false)
