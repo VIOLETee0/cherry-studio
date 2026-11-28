@@ -118,7 +118,17 @@ export const mcpRequestSchemas = {
     }),
     output: z.boolean()
   }),
-  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() })
+  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() }),
+  'mcp.package.get_resolved_config': defineRoute({
+    input: serverIdNonEmpty,
+    output: z
+      .object({
+        command: z.string(),
+        args: z.array(z.string()),
+        env: z.record(z.string(), z.string())
+      })
+      .nullable()
+  })
 }
 
 export type McpEventSchemas = {
