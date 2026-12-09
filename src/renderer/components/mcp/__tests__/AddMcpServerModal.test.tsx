@@ -275,15 +275,7 @@ describe('AddMcpServerModal', () => {
     const onClose = vi.fn()
     const user = userEvent.setup()
 
-    render(
-      <AddMcpServerModal
-        visible
-        onClose={onClose}
-        onSuccess={onSuccess}
-        existingServers={[]}
-        initialImportMethod="mcpb"
-      />
-    )
+    render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="mcpb" />)
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
     expect(fileInput).not.toBeNull()
@@ -340,15 +332,7 @@ describe('AddMcpServerModal', () => {
     const onClose = vi.fn()
     const user = userEvent.setup()
 
-    render(
-      <AddMcpServerModal
-        visible
-        onClose={onClose}
-        onSuccess={onSuccess}
-        existingServers={[]}
-        initialImportMethod="mcpb"
-      />
-    )
+    render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="mcpb" />)
 
     const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
     const file = new File([new Uint8Array([1, 2, 3])], 'demo.mcpb', { type: 'application/octet-stream' })

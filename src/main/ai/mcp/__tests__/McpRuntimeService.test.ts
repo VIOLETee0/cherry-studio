@@ -18,11 +18,8 @@ import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 import { fetchMcpHandler } from '../connections/__tests__/fetchMcpHandler'
 import type { createExternalMcpConnection } from '../connections/ExternalMcpConnection'
 import type { McpConnectionEvents } from '../connections/McpConnection'
+import { mcpPackageService } from '../McpPackageService'
 
-const mcpPackageMock = vi.hoisted(() => ({
-  isReady: true,
-  getResolvedMcpConfig: vi.fn()
-}))
 const mcpCatalogMock = vi.hoisted(() => ({
   clearSharedToolsCache: vi.fn(),
   refreshTools: vi.fn().mockResolvedValue(undefined)
@@ -40,7 +37,6 @@ vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
   return mockApplicationFactory({
     McpCatalogService: mcpCatalogMock,
-    McpPackageService: mcpPackageMock,
     WindowManager: { getWindow: interactionMocks.getWindow },
     IpcApiService: { send: interactionMocks.send, broadcastToType: interactionMocks.broadcastToType }
   } as Record<string, unknown>)
@@ -1452,8 +1448,6 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
   beforeEach(() => {
     BaseService.resetInstances()
     getByIdMock.mockReset()
-    mcpPackageMock.isReady = true
-    mcpPackageMock.getResolvedMcpConfig.mockReset()
   })
 
   it('resolves package preview config for stdio rows with no stored type, matching launch dispatch', async () => {
@@ -1468,18 +1462,22 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
       env: { USER_ONLY: '1' },
       dxtPath: pkgDir
     } as unknown as McpServer)
-    mcpPackageMock.getResolvedMcpConfig.mockReturnValue({
+    const resolveSpy = vi.spyOn(mcpPackageService, 'getResolvedMcpConfig').mockReturnValue({
       command: 'bun',
       args: [path.join(pkgDir, 'win.js')],
       env: { PLATFORM: 'win' }
     })
 
-    const service = new McpRuntimeService()
-    expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
-      command: 'bun',
-      args: [path.join(pkgDir, 'win.js')],
-      env: { USER_ONLY: '1', PLATFORM: 'win' }
-    })
+    try {
+      const service = new McpRuntimeService()
+      expect(service.getEffectivePackageLaunchConfig('pkg-1')).toEqual({
+        command: 'bun',
+        args: [path.join(pkgDir, 'win.js')],
+        env: { USER_ONLY: '1', PLATFORM: 'win' }
+      })
+    } finally {
+      resolveSpy.mockRestore()
+    }
   })
 
   it('returns null for URL rows or out-of-root dxtPath values', async () => {
