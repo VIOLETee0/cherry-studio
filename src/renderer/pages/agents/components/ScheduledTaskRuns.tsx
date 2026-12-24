@@ -35,7 +35,11 @@ import { getProviderLabelKey } from '@renderer/i18n/label'
 import { classifyError, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
-import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
+import {
+  AGENT_TASK_RUN_COALESCED_REASON,
+  AGENT_TASK_RUN_TIMEOUT_REASON,
+  parseAgentTaskTimeoutMinutes
+} from '@shared/data/api/schemas/agentTaskRuns'
 
 type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
 
@@ -88,10 +92,20 @@ function presentRun(
   return { icon: CircleStop, tone: 'muted', label: t(TASK_RUN_STATUS_KEYS[run.status]) }
 }
 
+function formatTaskTimeoutDetail(run: Pick<AgentTaskRunListItem, 'reasonCode' | 'error'>, t: TFunction): string | null {
+  const minutes = parseAgentTaskTimeoutMinutes(run.error)
+  if (run.reasonCode !== AGENT_TASK_RUN_TIMEOUT_REASON && minutes === undefined) return null
+  return minutes !== undefined
+    ? t('scheduledTasks.run.timeoutReason', { minutes })
+    : t('scheduledTasks.run.timeoutReasonGeneric')
+}
+
 function presentRunDetail(run: AgentTaskRunListItem, t: TFunction): string | null {
   if (run.status === 'coalesced' || run.reasonCode === AGENT_TASK_RUN_COALESCED_REASON) {
     return t('scheduledTasks.run.coalescedReason')
   }
+  const timeoutDetail = formatTaskTimeoutDetail(run, t)
+  if (timeoutDetail) return timeoutDetail
   if (run.result != null || !run.error) return run.result ?? null
   // Raw provider bodies stay in the process dialog; the row names the cause in the UI language.
   const error = { name: null, message: run.error, stack: null }
@@ -482,7 +496,10 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
           tone: step.failed ? 'error' : 'mono'
         })
     }
-    if (run?.error) lines.push({ text: run.error, tone: 'error' })
+    if (run?.error || run?.reasonCode === AGENT_TASK_RUN_TIMEOUT_REASON) {
+      const errorLine = formatTaskTimeoutDetail(run, t) ?? run.error
+      if (errorLine) lines.push({ text: errorLine, tone: 'error' })
+    }
   }
   return (
     <Dialog open={!!run} onOpenChange={(open) => !open && onClose()}>

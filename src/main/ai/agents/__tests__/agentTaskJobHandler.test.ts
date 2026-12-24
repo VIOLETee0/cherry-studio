@@ -97,6 +97,7 @@ describe('AgentTaskJobHandler', () => {
         return { updateJobScheduleTx: updateTxSpy, syncJobScheduleTimerById: syncTimerSpy } as never
       if (name === 'DbService') return MockMainDbServiceExport.dbService as never
       if (name === 'AgentJobsService') return { releaseRunSession } as never
+      if (name === 'PreferenceService') return { get: () => 'en-US' } as never
       throw new Error(`Unexpected application.get('${name}')`)
     })
     updateTxSpy.mockClear()
@@ -184,6 +185,29 @@ describe('AgentTaskJobHandler', () => {
           errorSummary: 'boom',
           durationMs: 1000,
           target: { kind: 'scheduled-task', taskId: 's1', runId: 'j1' }
+        })
+      )
+    })
+
+    it('publishes a localized maximum-execution-time summary for timed-out runs (#29901)', async () => {
+      agentTaskJobHandler.onEnqueued?.(pending('j-timeout'))
+      vi.mocked(jobService.getById).mockReturnValue({
+        ...makeTerminal('failed', 'j-timeout'),
+        input: { agentId: 'a1' },
+        metadata: { taskFailureReason: 'timeout' },
+        error: { code: 'HANDLER_THREW', message: 'Task timed out after 1 minute(s)', retryable: false }
+      })
+      vi.mocked(jobService.listRecentTerminalByScheduleId).mockReturnValueOnce([])
+
+      await agentTaskJobHandler.onSettled?.(makeSettled({ jobId: 'j-timeout', status: 'failed' }))
+
+      expect(audit()).toMatchObject([{ jobId: 'j-timeout', status: 'failed', reasonCode: 'timeout' }])
+      expect(mockNotificationService.publishTaskResult).toHaveBeenCalledWith(
+        expect.objectContaining({
+          resultId: 'j-timeout',
+          status: 'failed',
+          errorSummary: 'Reached the 1-minute maximum execution time',
+          target: { kind: 'scheduled-task', taskId: 's1', runId: 'j-timeout' }
         })
       )
     })
