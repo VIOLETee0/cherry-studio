@@ -83,7 +83,9 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
 
   beforeEach(async () => {
     const [providerKey, modelKey] = generateOrderKeySequence(2)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values({
       id: MODEL_ID,
       providerId: 'openai',
@@ -602,7 +604,9 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
   it('uses an explicit assistant-less model without reading the default preference', async () => {
     const selectedModelId = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
     const [providerKey, modelKey] = generateOrderKeySequence(2)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values({
       id: selectedModelId,
       providerId: 'anthropic',
@@ -735,7 +739,7 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     const [bProviderKey, bModelKey] = generateOrderKeySequence(2)
     await dbh.db
       .insert(userProviderTable)
-      .values({ providerId: 'anthropic', name: 'Anthropic', orderKey: bProviderKey })
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: bProviderKey })
     await dbh.db.insert(userModelTable).values({
       id: MODEL_B,
       providerId: 'anthropic',
@@ -818,7 +822,9 @@ describe('PersistentChatContextProvider — steer continuation history', () => {
     const appendedModelId = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
     const settledSiblingModelId = createUniqueModelId('openai', 'gpt-4.1')
     const [providerKey, modelKey, settledSiblingModelKey] = generateOrderKeySequence(3)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'anthropic', name: 'Anthropic', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values([
       {
         id: appendedModelId,
@@ -991,7 +997,9 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
   beforeEach(async () => {
     vi.clearAllMocks()
     const [providerKey, modelKey, anchorModelKey] = generateOrderKeySequence(3)
-    await dbh.db.insert(userProviderTable).values({ providerId: 'openai', name: 'OpenAI', orderKey: providerKey })
+    await dbh.db
+      .insert(userProviderTable)
+      .values({ providerId: 'openai', name: 'OpenAI', isEnabled: true, orderKey: providerKey })
     await dbh.db.insert(userModelTable).values([
       {
         id: MODEL_ID,
@@ -1179,5 +1187,45 @@ describe('PersistentChatContextProvider — prepareContinueDispatch (resume-afte
     const lastAssistant = history?.[history.length - 1]
     const toolPart = lastAssistant?.parts.find((p) => p.type === 'tool-fetch_url') as { state: string } | undefined
     expect(toolPart?.state).toBe('approval-responded')
+  })
+
+  it('rejects submit and live-stream steer without persisting messages when provider is disabled (#29970)', async () => {
+    const beforeCount = messageService.getPathToNode('a1').length
+    const disabledError = new AiStreamAdmissionError(aiStreamAdmissionReasons.PROVIDER_DISABLED)
+    vi.mocked(resolveModels).mockImplementationOnce(() => {
+      throw disabledError
+    })
+
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          userMessageParts: [{ type: 'text', text: 'Hello' }]
+        },
+        { hasLiveStream: false }
+      )
+    ).rejects.toMatchObject({ reason: aiStreamAdmissionReasons.PROVIDER_DISABLED })
+
+    vi.mocked(resolveModels).mockImplementationOnce(() => {
+      throw disabledError
+    })
+
+    await expect(
+      provider.prepareDispatch(
+        makeSubscriber(),
+        {
+          trigger: 'submit-message',
+          topicId: 'topic-1',
+          parentAnchorId: 'a1',
+          userMessageParts: [{ type: 'text', text: 'Steer hello' }]
+        },
+        { hasLiveStream: true }
+      )
+    ).rejects.toMatchObject({ reason: aiStreamAdmissionReasons.PROVIDER_DISABLED })
+
+    expect(messageService.getPathToNode('a1').length).toBe(beforeCount)
   })
 })
